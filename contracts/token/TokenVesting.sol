@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: BUSL-1.1
+
 pragma solidity ^0.8.4;
 
 import "@openzeppelin/contracts/access/Ownable.sol";
@@ -11,11 +12,10 @@ import "../library/StringLibrary.sol";
 import "../interfaces/IPortfolio.sol";
 
 /**
- * @title TokenVesting
- * @dev A token holder contract that can release its token balance gradually like a
- * typical vesting scheme, with a cliff and vesting period. Optionally revocable by the
- * owner.
+ *   @author "DEXALOT TEAM"
+ *   @title "TokenVesting: a flexible token vesting contract"
  */
+
 contract TokenVesting is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20Metadata;
     using StringLibrary for string;
@@ -26,10 +26,11 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     // cliff period of a year and a duration of four years, are safe to use.
 
     // version
-    bytes32 constant public VERSION = bytes32("1.0.1");
+    bytes32 constant public VERSION = bytes32("1.2.0");
 
     event TokensReleased(address token, uint256 amount);
     event TokenVestingRevoked(address token);
+    event TokenVestingReinstated(address token);
 
     // beneficiary of tokens after they are released
     address private _beneficiary;
@@ -39,6 +40,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     uint256 private _start;
     uint256 private _duration;
     uint256 private _startPortfolioDeposits;
+    uint256 private _period;
 
     bool private _revocable;
 
@@ -59,8 +61,10 @@ contract TokenVesting is Ownable, ReentrancyGuard {
      * @param __start the time (as Unix time) at which point vesting starts
      * @param __duration duration in seconds of the period in which the tokens will vest
      * @oaran __startPortfolioDeposits
-     * @param __revocable whether the vesting is revocable or not
+     * @param __revocable whether the vesting contract is revocable or not
      * @param __firstReleasePercentage
+     * @param __period length of claim period that allows one to withdraw in discrete periods. i.e. (60 x 60 x 24) x 30 will
+     *                 allow the beneficiary to claim every 30 days, 0 for no period restrictions
      * @param __portfolio
      */
     constructor(
@@ -71,15 +75,16 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         uint256 __startPortfolioDeposits,
         bool __revocable,
         uint256 __firstReleasePercentage,
-        IPortfolio __portfolio
+        uint256 __period,
+        address __portfolio
     ) {
-        require(__beneficiary != address(0), "TokenVesting: beneficiary is the zero address");
-        require(__cliffDuration <= __duration, "TokenVesting: cliff is longer than duration");
-        require(__duration > 0, "TokenVesting: duration is 0");
-        require(__start + __duration > block.timestamp, "TokenVesting: final time is before current time");
-        require(__startPortfolioDeposits < __start, "TokenVesting: portfolio deposits begins after start");
-        require(__firstReleasePercentage > 0, "TokenVesting: percentage is 0");
-        require(address(__portfolio) != address(0), "TokenVesting: portfolio is the zero address");
+        require(__beneficiary != address(0), "TV-BIZA-01");
+        require(__cliffDuration <= __duration, "TV-CLTD-01");
+        require(__duration > 0, "TV-DISZ-01");
+        require(__start + __duration > block.timestamp, "TV-FTBC-01");
+        require(__startPortfolioDeposits < __start, "TV-PDBS-01");
+        require(__firstReleasePercentage <= 100, "TV-PGTZ-01");
+        require(__portfolio != address(0), "TV-PIZA-01");
 
         _beneficiary = __beneficiary;
         _revocable = __revocable;
@@ -88,7 +93,8 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         _start = __start;
         _startPortfolioDeposits = __startPortfolioDeposits;
         _firstReleasePercentage = __firstReleasePercentage;
-        _portfolio = __portfolio;
+        _period = __period;
+        _portfolio = IPortfolio(__portfolio);
     }
 
     /**
@@ -134,6 +140,13 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     }
 
     /**
+     * @return the duration in seconds for claim periods.
+     */
+    function period() external view returns (uint256) {
+        return _period;
+    }
+
+    /**
      * @return the amount of the token released.
      */
     function released(address token) external view returns (uint256) {
@@ -158,6 +171,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
      * set value of the percentage
      */
     function setPercentage(uint256 percentage) external onlyOwner {
+        require(percentage <= 100, "TV-PGTZ-02");
         _firstReleasePercentage = percentage;
     }
 
@@ -200,9 +214,9 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     /*
      * set address for the portfolio.
      */
-    function setPortfolio(IPortfolio portfolio) external onlyOwner {
-        require(address(portfolio) != address(0), "TokenVesting: portfolio is the zero address");
-        _portfolio = portfolio;
+    function setPortfolio(address portfolio) external onlyOwner {
+        require(portfolio != address(0), "TV-PIZA-02");
+        _portfolio = IPortfolio(portfolio);
     }
 
     /**
@@ -210,11 +224,11 @@ contract TokenVesting is Ownable, ReentrancyGuard {
      * @param token ERC20 token which is being vested
      */
     function release(IERC20Metadata token) external nonReentrant {
-        require(token.balanceOf(address(this)) > 0, "TokenVesting: no balance on the contract");
-        require(block.timestamp > _start, "TokenVesting: too early");
+        require(token.balanceOf(address(this)) > 0, "TV-NBOC-01");
+        require(block.timestamp > _start, "TV-TEAR-01");
 
         uint256 unreleased = _releasableAmount(token);
-        require(unreleased > 0, "TokenVesting: no tokens are due");
+        require(unreleased > 0, "TV-NTAD-01");
 
         if (_releasedPercentage[address(token)] == 0) {
             _releasedPercentage[address(token)] = _vestedByPercentage(token);
@@ -232,10 +246,10 @@ contract TokenVesting is Ownable, ReentrancyGuard {
      * @param token ERC20 token which is being vested
      */
     function releaseToPortfolio(IERC20Metadata token) external nonReentrant {
-        require(canFundPortfolio(_beneficiary), "TokenVesting: only possible during auction");
+        require(canFundPortfolio(_beneficiary), "TV-OPDA-01");
 
         uint256 unreleased = _releasableAmount(token);
-        require(unreleased > 0, "TokenVesting: no tokens are due");
+        require(unreleased > 0, "TV-NTAD-02");
 
         if (_releasedPercentage[address(token)] == 0) {
             string memory symbolStr = IERC20Metadata(token).symbol();
@@ -263,8 +277,8 @@ contract TokenVesting is Ownable, ReentrancyGuard {
      * @param token ERC20 token which is being vested
      */
     function revoke(IERC20Metadata token) external onlyOwner {
-        require(_revocable, "TokenVesting: cannot revoke");
-        require(!_revoked[address(token)], "TokenVesting: token already revoked");
+        require(_revocable, "TV-CNTR-01");
+        require(!_revoked[address(token)], "TV-TKAR-01");
 
         uint256 balance = token.balanceOf(address(this));
         _totalSupplyBeforeRevoke = balance + _released[address(token)];
@@ -277,6 +291,18 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         emit TokenVestingRevoked(address(token));
 
         token.safeTransfer(owner(), refund);
+    }
+
+    /**
+     * @notice Allows the owner to reinstate the vesting.
+     * @param token ERC20 token which is being vested
+     */
+    function reinstate(IERC20Metadata token) external onlyOwner {
+        require(_revoked[address(token)], "TV-TKNR-01");
+
+        _revoked[address(token)] = false;
+
+        emit TokenVestingReinstated(address(token));
     }
 
     /**
@@ -331,12 +357,11 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         ) {
             return totalBalance;
         } else {
-            uint256 fromCliff = block.timestamp - _cliff;
-            uint256 cliffDuration = _cliff - _start;
-            uint256 durationAfterCliff = _duration - cliffDuration;
-            uint256 vesting = (totalBalance * (fromCliff)) / (durationAfterCliff);
-
-            return vesting;
+            if (_period > 0) {
+                return totalBalance * ((block.timestamp - _cliff) / _period) / ((_start + _duration - _cliff) / _period);
+            } else {
+                return (totalBalance * (block.timestamp - _cliff)) / (_start + _duration - _cliff);
+            }
         }
     }
 
