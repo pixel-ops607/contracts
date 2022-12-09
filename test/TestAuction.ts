@@ -11,8 +11,6 @@ import { SignerWithAddress } from "@nomiclabs/hardhat-ethers/signers";
 import {
   MockToken,
   MockToken__factory,
-  LZEndpointMock,
-  PortfolioBridge,
   ExchangeSub,
   PortfolioMain,
   PortfolioSub,
@@ -121,7 +119,7 @@ before(async () => {
   auctionAdminAccount = accounts[1];
   console.log("Auction Admin Account:", auctionAdminAccount)
 
-  const {portfolioMain: portfolioM, portfolioSub: portfolioS, lzEndpointMain, portfolioBridgeMain: pbrigeMain, portfolioBridgeSub: pbrigeSub, gasStation: gStation} = await f.deployCompletePortfolio();
+  const {portfolioMain: portfolioM, portfolioSub: portfolioS} = await f.deployCompletePortfolio();
   portfolioMain = portfolioM;
   portfolio = portfolioS;
 
@@ -130,8 +128,7 @@ before(async () => {
   tradePairs = await f.deployTradePairs(orderBooks, portfolio, exchange);
 
 
-
-    // initialize address collecting fees
+  // initialize address collecting fees
   console.log("=== Set Address Collecting the Fees ===");
   await portfolio.setFeeAddress(foundationSafe);
   console.log("Called setFeeAddress on Portfolio ");
@@ -148,8 +145,10 @@ before(async () => {
       _token = await f.deployMockToken(_tokenStr, _tokenDecimals);
       let _startAuctionMode: any = 2;
       if (_tokenStr === "SER") _startAuctionMode = 0;
-      await portfolio.addToken(Utils.fromUtf8(await _token.symbol()), _token.address, srcChainId, await _token.decimals(), _startAuctionMode); //Auction mode
-      await portfolioMain.addToken(Utils.fromUtf8(await _token.symbol()), _token.address, srcChainId, await _token.decimals(), _startAuctionMode); //Auction mode
+
+      await f.addToken(portfolio, _token, 0.1, _startAuctionMode);
+      await f.addToken(portfolioMain, _token, 0.1, _startAuctionMode);
+
       for (let i=0; i<numberOfAccounts; i++) {
           const account = wallets[i].address;
           //console.log("Account:", account, "before minting", _tokenStr, Utils.formatUnits((await _token.balanceOf(account)), _tokenDecimals));
@@ -173,8 +172,7 @@ before(async () => {
 
   console.log();
   console.log("=== Making Initial Portfolio Deposits ===");
-  const auctionMode: any = 0;
-  //await portfolio.addToken(Utils.fromUtf8(native), "0x0000000000000000000000000000000000000000", srcChainId, 18, auctionMode);
+
   for (let i=0; i<numberOfAccounts; i++) {
     const wallet = wallets[i];
     const account = accounts[i];
@@ -316,7 +314,7 @@ it("Should not allow anyone to withdraw auction token when auction mode = 2 (OPE
   const auctionData = await tradePairs.getAuctionData(tp);
   expect(auctionData.mode).to.equal(2);
   for (let i=0; i<10; i++) {  // 2 sells at 0.01
-    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals)).to.be.revertedWith("P-AUCT-02");
+    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals)).to.be.revertedWith("P-AUCT-01");
   }
 });
 
@@ -418,7 +416,7 @@ it("Should not allow anybody to withdraw auction token when mode = 3 (CLOSING)",
   await exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), 3)
 
   for (let i=0; i<10; i++) {
-    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals)).to.be.revertedWith("P-AUCT-02");
+    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals)).to.be.revertedWith("P-AUCT-01");
   }
 });
 
@@ -454,7 +452,7 @@ it("Should not allow anyone to withdraw auction token when mode = 5 (MATCHING)",
   expect(auctionData.mode).to.equal(5);
 
   for (let i=0; i<10; i++) {
-    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals) ).to.be.revertedWith("P-AUCT-02");
+    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals) ).to.be.revertedWith("P-AUCT-01");
   }
 });
 
@@ -467,11 +465,11 @@ it("Should not allow anyone to transfer auction token when mode != 0 ", async ()
   expect(auctionData.mode).to.equal(5);
 
   await expect(portfolio.transferToken(deploymentWallet.address, Utils.fromUtf8(pair.baseSymbol), 100) ).to.be.revertedWith("P-DOTS-01");
-  await expect(portfolio.connect(deploymentWallet).transferToken(accounts[1], Utils.fromUtf8(pair.baseSymbol), 10) ).to.be.revertedWith("P-AUCT-02");
+  await expect(portfolio.connect(deploymentWallet).transferToken(accounts[1], Utils.fromUtf8(pair.baseSymbol), 10) ).to.be.revertedWith("P-AUCT-01");
   for (let mode=2; mode<=6; mode++) {
     console.log ("Mode", mode)
     await exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), mode);
-    await expect(portfolio.connect(wallets[1]).transferToken(accounts[2], Utils.fromUtf8(pair.baseSymbol), 10) ).to.be.revertedWith("P-AUCT-02");
+    await expect(portfolio.connect(wallets[1]).transferToken(accounts[2], Utils.fromUtf8(pair.baseSymbol), 10) ).to.be.revertedWith("P-AUCT-01");
   }
 });
 
@@ -483,6 +481,21 @@ it("Should not allow to set the status to LIVETRADING or OFF when order book is 
   await expect(exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), 0)).to.be.revertedWith("T-AUCT-05");  // auction mode = 0 (OFF)
   await expect(exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), 1)).to.be.revertedWith("T-AUCT-05");  // auction mode = 1 (LIVETRADING)
 });
+
+it("Should fail matchAuctionOrder() for unpriviliged accounts", async () => {
+  const pair = pairs[0];
+  const tp = pair.pairIdAsBytes32;   // trading pair id needs to be bytes32
+
+  await exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), 4)
+  await exchange.connect(auctionAdminWallet).setAuctionPrice(tp, Utils.parseUnits('0', pair.quoteDecimals));
+
+  // set auction mode to MATCHING
+  await exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), 5);  // auction is MATCHING
+  // try from exchange
+  await expect(exchange.connect(wallets[3]).matchAuctionOrders(tp, 8)).to.be.revertedWith("AccessControl:");
+  // try from trade pairs directly
+  await expect(tradePairs.connect(wallets[3]).matchAuctionOrder(tp, 8)).to.be.revertedWith("AccessControl:");
+})
 
 it("Should fail matchAuctionOrder() for incorrect mode", async () => {
   const pair = pairs[0];
@@ -558,7 +571,7 @@ it("Should not allow anybody to withdraw auction token when mode = 1 (LIVE_TRADI
   expect(auctionData.mode).to.equal(1);
 
   for (let i=0; i<10; i++) {
-    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals) ).to.be.revertedWith("P-AUCT-02");
+    await expect(withdrawToken(wallets[i], 100, Utils.fromUtf8(pair.baseSymbol), pair.baseDecimals) ).to.be.revertedWith("P-AUCT-01");
   }
 });
 
@@ -678,12 +691,14 @@ it("Should be able to set the auction mode to 1 (LIVETRADING) when both books ar
   expect(auctionData.mode).to.equal(1);
 });
 
-it("Should give correct Portfolio state after ALL OUTSTADNING ORDERS CANCELED! All Portfolio Totals Should be equal to available", async () => {
+it("Should give correct Portfolio state after ALL OUTSTANDING ORDERS CANCELED! All Portfolio Totals Should be equal to available", async () => {
   for (let i=0; i<accounts.length; i++) {
       for (let j=0; j < tokens.length; j++) {
           const _token = tokens[j];
           const _bal = await portfolio.getBalance(accounts[i], Utils.fromUtf8(_token));
-          //console.log(_owner , _token,  "Bal Total ", Utils.formatUnits(_bal.total, decimalsMap[_token]) , "Available", Utils.formatUnits(_bal.available, decimalsMap[_token]));
+          if (!_bal.total.eq(_bal.available)) {
+            console.log(accounts[i] , _token,  "Bal Total ", Utils.formatUnits(_bal.total, decimalsMap[_token]) , "Available", Utils.formatUnits(_bal.available, decimalsMap[_token]));
+          }
           expect(_bal.total).to.equal(_bal.available);
       }
   }
@@ -721,7 +736,9 @@ it("Should give correct Portfolio state after All oders filled! All Portfolio To
       for (let j=0; j < tokens.length; j++) {
           const _token = tokens[j];
           const _bal = await portfolio.getBalance(accounts[i], Utils.fromUtf8(_token));
-          //console.log(_owner , _token,  "Bal Total ", Utils.formatUnits(_bal.total, decimalsMap[_token]) , "Available", Utils.formatUnits(_bal.available, decimalsMap[_token]));
+          if (!_bal.total.eq(_bal.available)) {
+            console.log(accounts[i] , _token,  "Bal Total ", Utils.formatUnits(_bal.total, decimalsMap[_token]) , "Available", Utils.formatUnits(_bal.available, decimalsMap[_token]));
+          }
           expect(_bal.total).to.equal(_bal.available);
       }
   }
@@ -731,7 +748,8 @@ it("Should allow withdrawal of Auction Token after auction mode = 0 (OFF)", asyn
   const pair = pairs[0];
   const tp = pair.pairIdAsBytes32;   // trading pair id needs to be bytes32
 
-  await exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), 0)  // auction mode = 0 (OFF)
+  //Auction mode already set to 0 in the previous test and auctionAdminWallet will not be able to change the auctionmode when it is already 0
+  //await exchange.connect(auctionAdminWallet).setAuctionMode(tp, Utils.fromUtf8(pair.baseSymbol), 0)  // auction mode = 0 (OFF)
   const auctionData = await tradePairs.getAuctionData(tp);
   expect(auctionData.mode).to.equal(0);
 
