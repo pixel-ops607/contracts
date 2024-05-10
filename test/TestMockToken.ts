@@ -50,6 +50,13 @@ describe("MockToken", () => {
         expect(await mock.getRoleMember(MINTER_ROLE, 0)).to.be.equal(owner.address);
     });
 
+    it("Should rename token if needed", async function () {
+        mock = await f.deployMockToken("MTOK", 18);
+        await expect(mock.connect(trader1).renameSymbol("MTK")).to.be.revertedWith("AccessControl: account");
+        await mock.renameSymbol("MTK");
+        expect(await mock.symbol()).to.be.equal("MTK");
+    });
+
     it("Should allow adding and removing admin from owner account", async function () {
         const ZERO = '0x0000000000000000000000000000000000000000';
         mock = await f.deployMockToken("MTOK", 18);
@@ -67,6 +74,7 @@ describe("MockToken", () => {
         expect(await mock.isAdmin(admin.address)).to.be.false;
         // fail to remove the last admin
         await expect(mock.connect(owner).removeAdmin(owner.address)).to.revertedWith("M-ALOA-01");
+
     });
 
     it("Should allow adding and removing minter from owner account", async function () {
